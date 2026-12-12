@@ -22,4 +22,6 @@ jobs:
             bash -n "$file"
           done
       - name: Exercise rate decisions without network access
-        run: bash tests/directional-backoff.sh
+        run: |
+          bash tests/directional-backoff.sh
+          bash tests/upload-burst.sh

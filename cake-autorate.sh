@@ -772,6 +772,61 @@ replace_pinger_reflector()
 
 # END OF GENERIC PINGER START AND STOP FUNCTIONS
 
+# A load sample needs a clean probe before it can count towards a burst.
+# Count continuous low upload at the monitor's timestamps, including IDLE.
+observe_upload_load()
+{
+	local stamp=$t_last_load_us interval=$load_sample_interval_us now=${EPOCHREALTIME/.}
+	if (( stamp <= 0 || interval <= 0 || stamp > now || now-stamp > 2*interval ||
+	      stamp <= burst_stamp || (burst_stamp && stamp-burst_stamp > 2*interval) ))
+	then
+		burst_pending=0 burst_clean=0 burst_low_since=0
+		if (( burst_left < 6 )); then burst_left=0; fi
+		burst_stamp=$stamp
+		return 0
+	fi
+	burst_stamp=$stamp
+	if (( load_percent[UL] < 50 ))
+	then
+		if (( !burst_low_since )); then burst_low_since=$stamp; fi
+		if (( stamp-burst_low_since >= 3000000 )); then burst_left=6; fi
+	else
+		burst_low_since=0
+	fi
+	# Two load messages without an intervening probe break the clean streak.
+	if (( burst_pending )); then burst_clean=0; fi
+	burst_pending=1
+}
+
+select_upload_burst()
+{
+	burst_ready=0
+	if (( burst_left < 6 && (bufferbloat_detected[DL] || bufferbloat_detected[UL]) ))
+	then
+		burst_left=0
+	fi
+	if (( !burst_left || !adjust_shaper_rate[DL] || !adjust_shaper_rate[UL] ||
+	      shaper_rate_max_adjust_up_load_high != 1040 ||
+	      load_state[UL] != LOAD_HIGH || load_percent[UL] < 90 ||
+	      load_state[DL] == LOAD_HIGH || load_percent[DL] >= 50 ||
+	      t_start_us < burst_stamp || t_start_us-burst_stamp > 2*load_sample_interval_us ||
+	      sum_dl_delays || sum_ul_delays || bufferbloat_detected[DL] || bufferbloat_detected[UL] ||
+	      t_start_us <= t_last_bufferbloat_us[DL]+bufferbloat_refractory_period_us ||
+	      t_start_us <= t_last_bufferbloat_us[UL]+bufferbloat_refractory_period_us ||
+	      avg_owd_delta_us[DL] > compensated_avg_owd_delta_max_adjust_up_thr_us[DL] ||
+	      avg_owd_delta_us[UL] > compensated_avg_owd_delta_max_adjust_up_thr_us[UL] ||
+	      compensated_owd_delta_delay_thr_us[DL] <= compensated_avg_owd_delta_max_adjust_up_thr_us[DL] ||
+	      compensated_owd_delta_delay_thr_us[UL] <= compensated_avg_owd_delta_max_adjust_up_thr_us[UL] ))
+	then
+		burst_clean=0
+	elif (( burst_pending && achieved_rate_updated[UL] ))
+	then
+		if (( burst_clean < 3 )); then ((++burst_clean)); fi
+		if (( burst_clean == 3 )); then burst_ready=1; fi
+	fi
+	burst_pending=0
+}
+
 # Select once, before either shaper changes. Only ping and fping copy RTT/2
 # into both directions. Load is a hint, so never soften two consecutive cuts.
 select_directional_backoff()
@@ -918,6 +973,11 @@ change_state_main()
 		RUNNING|IDLE|STALL)
 
 			log_msg "DEBUG" "Changing main state from: ${main_state} to: ${main_next_state}"
+			if (( enable_upload_burst ))
+			then
+				burst_pending=0 burst_clean=0 burst_ready=0
+				if [[ $main_next_state == STALL ]]; then burst_left=0 burst_low_since=0; fi
+			fi
 			main_state=${main_next_state}
 			;;
 
@@ -1071,6 +1131,12 @@ unset valid_config_entries user_config config_error_count key
 if [[ ${enable_directional_backoff} != 0 && ${enable_directional_backoff} != 1 ]]
 then
 	printf 'ERROR: enable_directional_backoff must be 0 or 1. Exiting now.\n' >&2
+	exit 1
+fi
+
+if [[ ${enable_upload_burst} != 0 && ${enable_upload_burst} != 1 ]]
+then
+	printf 'ERROR: enable_upload_burst must be 0 or 1. Exiting now.\n' >&2
 	exit 1
 fi
 
@@ -1424,6 +1490,7 @@ done
 
 load_percent[DL]=0 load_percent[UL]=0
 soften_direction=-1 backoff_used=0 t_last_load_us=0 load_sample_interval_us=0
+burst_left=6 burst_low_since=0 burst_pending=0 burst_stamp=0 burst_clean=0 burst_ready=0
  
 if ((debug))
 then
@@ -1530,6 +1597,7 @@ do
 				else
 					load_state[UL]=${LOAD_IDLE}
 				fi
+				if (( enable_upload_burst )); then observe_upload_load; fi
 			fi
 			;;
 		*)
@@ -1809,6 +1877,7 @@ do
 				))
 
 				# Update shaper rates
+				if (( enable_upload_burst )); then select_upload_burst; fi
 				if (( enable_directional_backoff ))
 				then
 					select_directional_backoff
@@ -1861,6 +1930,10 @@ do
 
 							((
 								shaper_rate_adjust_up=1000*shaper_rate_min_adjust_up_load_high-shaper_rate_adjust_up_factor*(shaper_rate_min_adjust_up_load_high-shaper_rate_max_adjust_up_load_high),
+								enable_upload_burst && direction == UL && burst_ready &&
+									shaper_rate_adjust_up == 1040000 &&
+									shaper_rate_kbps[UL]*104/100 < max_shaper_rate_kbps[UL] &&
+									(shaper_rate_adjust_up=1060000, burst_left--),
 								shaper_rate_kbps[direction]=shaper_rate_kbps[direction]*shaper_rate_adjust_up/1000000,
 								achieved_rate_updated[direction]=0,
 								t_last_decay_us[direction]=t_start_us
