@@ -769,6 +769,49 @@ replace_pinger_reflector()
 
 # END OF GENERIC PINGER START AND STOP FUNCTIONS
 
+# Select once, before either shaper changes. Only ping and fping copy RTT/2
+# into both directions. Load is a hint, so never soften two consecutive cuts.
+select_directional_backoff()
+{
+	soften_direction=-1
+	if (( sum_dl_delays == 0 && sum_ul_delays == 0 ))
+	then
+		backoff_used=0
+		return 0
+	fi
+	(( !backoff_used )) || return 0
+
+	local dl_due ul_due
+	dl_due=$(( bufferbloat_detected[DL] && t_start_us > t_last_bufferbloat_us[DL] + bufferbloat_refractory_period_us ))
+	ul_due=$(( bufferbloat_detected[UL] && t_start_us > t_last_bufferbloat_us[UL] + bufferbloat_refractory_period_us ))
+	(( dl_due || ul_due )) || return 0
+
+	# Any first cut consumes the opportunity, including an ambiguous one.
+	# Require a full window free of delayed samples before rearming.
+	backoff_used=1
+	[[ $pinger_method == ping || $pinger_method == fping ]] || return 0
+	(( dl_due && ul_due && adjust_shaper_rate[DL] && adjust_shaper_rate[UL] &&
+	   t_last_load_us > 0 && t_start_us >= t_last_load_us &&
+	   t_start_us - t_last_load_us <= 2 * monitor_achieved_rates_interval_us &&
+	   avg_owd_delta_us[DL] < compensated_avg_owd_delta_max_adjust_down_thr_us[DL] &&
+	   avg_owd_delta_us[UL] < compensated_avg_owd_delta_max_adjust_down_thr_us[UL] )) || return 0
+
+	local busy quiet
+	if (( load_state[DL] == LOAD_HIGH && load_state[UL] != LOAD_HIGH ))
+	then
+		busy=$DL quiet=$UL
+	elif (( load_state[UL] == LOAD_HIGH && load_state[DL] != LOAD_HIGH ))
+	then
+		busy=$UL quiet=$DL
+	else
+		return 0
+	fi
+	if (( load_percent[quiet] < 50 && shaper_rate_kbps[busy] > min_shaper_rate_kbps[busy] ))
+	then
+		soften_direction=$quiet
+	fi
+}
+
 set_shaper_rates()
 {
 	local direction changed_direction tc_batch_commands=""
@@ -1019,6 +1062,12 @@ unset valid_config_entries user_config config_error_count key
 
 # shellcheck source=config.primary.sh
 . "${config_path}"
+
+if [[ ${enable_directional_backoff} != 0 && ${enable_directional_backoff} != 1 ]]
+then
+	printf 'ERROR: enable_directional_backoff must be 0 or 1. Exiting now.\n' >&2
+	exit 1
+fi
 
 if (( 10#${log_file_buffer_timeout_ms} < 50 ))
 then
@@ -1369,6 +1418,7 @@ do
 done
 
 load_percent[DL]=0 load_percent[UL]=0
+soften_direction=-1 backoff_used=0 t_last_load_us=0
  
 if ((debug))
 then
@@ -1443,6 +1493,7 @@ do
 		SARS)
 			if ((${#command[@]} == 3))
 			then
+				if (( enable_directional_backoff )); then t_last_load_us=${EPOCHREALTIME/.}; fi
 				achieved_rate_kbps[DL]=${command[1]} achieved_rate_kbps[UL]=${command[2]} achieved_rate_updated[DL]=1 achieved_rate_updated[UL]=1
 				((
 					load_percent[DL]=100*achieved_rate_kbps[DL]/shaper_rate_kbps[DL],
@@ -1753,6 +1804,10 @@ do
 				))
 
 				# Update shaper rates
+				if (( enable_directional_backoff ))
+				then
+					select_directional_backoff
+				fi
 				for ((direction=DL; direction<=UL; direction++))
 				do
 					# bufferbloat detected, so decrease the rate providing not inside bufferbloat refractory period
@@ -1772,8 +1827,10 @@ do
 							else
 								shaper_rate_adjust_down_factor=0
 							fi
+							# Soften only the rate cut. Both refractory timers still advance.
 							((
 								shaper_rate_adjust_down=1000*shaper_rate_min_adjust_down_bufferbloat-shaper_rate_adjust_down_factor*(shaper_rate_min_adjust_down_bufferbloat-shaper_rate_max_adjust_down_bufferbloat),
+								direction == soften_direction && (shaper_rate_adjust_down = 1000000 - (1000000 - shaper_rate_adjust_down) / 4),
 								shaper_rate_kbps[direction]=shaper_rate_kbps[direction]*shaper_rate_adjust_down/1000000,
 								t_last_bufferbloat_us[direction]=t_start_us,
 								t_last_decay_us[direction]=t_start_us

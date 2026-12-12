@@ -176,6 +176,9 @@ monitor_achieved_rates_interval_ms=200 # (milliseconds)
 # interval in ms for monitoring CPU usage
 monitor_cpu_usage_interval_ms=2000
 
+# Opt in to a smaller first decrease on a lightly loaded direction for shared RTT probes.
+enable_directional_backoff=0
+
 # bufferbloat is detected when (bufferbloat_detection_thr) samples
 # out of the last (bufferbloat detection window) samples are delayed
 bufferbloat_detection_window=6   # number of samples to retain in detection window

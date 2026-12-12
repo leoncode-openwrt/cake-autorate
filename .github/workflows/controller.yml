@@ -1,0 +1,25 @@
+name: Controller regression tests
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  controller:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Check shell syntax
+        run: |
+          for file in cake-autorate.sh defaults.sh config.primary.sh lib.sh tests/*.sh; do
+            bash -n "$file"
+          done
+      - name: Exercise rate decisions without network access
+        run: bash tests/directional-backoff.sh
