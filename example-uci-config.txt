@@ -1,5 +1,6 @@
 config cake_autorate 'primary'
 	option enabled '0'
+	option enable_directional_backoff '0'
 	option dl_if 'ifb-wan'
 	option ul_if 'wan'
 	option adjust_dl_shaper_rate '1'

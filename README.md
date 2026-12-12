@@ -132,6 +132,37 @@ always testing for the true maximum as explained above).
 The baseline bandwidth is likely optimally either the minimum
 bandwidth or somewhere close thereto (e.g. the compromise bandwidth).
 
+## Optional directional backoff
+
+The LeonCode fork can reduce the first cut on the lightly loaded side of a
+connection. Set `enable_directional_backoff=1` in the instance profile to
+opt in. The default is `0`. Remove the override or set it to `0` and restart
+the instance to restore the usual policy.
+
+With `ping` or `fping`, both directions use half of the same round-trip time.
+A latency spike during a download can therefore reduce the upload limit just
+before a new upload begins. This option uses load as a hint. It cannot
+determine which queue introduced the delay.
+
+When both shapers are due for a cut, the busy side gets its normal reduction.
+The other side takes one quarter of its calculated reduction if it is below
+50% load and only the busy side is classified as high. For example, a 12%
+cut becomes 3% on the quiet side. Both cooldown timers still advance.
+
+Only the first cut is eligible. Further reductions use the normal policy
+until a full detection window contains no delayed samples in either direction.
+Both shapers must be active. A single-direction delay, a busy shaper already
+at its floor, a maximum-severity delay, stale load data or probes with
+separate one-way measurements all retain the normal policy. A load sample
+expires two effective monitor intervals after collection, including time
+spent waiting in the input queue. On slower links the monitor may extend
+its interval to account for packet transmission time. If either direction
+is configured to apply the maximum cut on every delay event, both sides
+retain the normal policy.
+
+Run `bash tests/directional-backoff.sh` with Bash 5.1 or later for the
+offline controller tests. No network interfaces or privileges are needed.
+
 ## Installation
 
 Read the installation instructions in the separate

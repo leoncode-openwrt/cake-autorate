@@ -44,3 +44,6 @@ output_cpu_raw_stats=0    # enable (1) or disable (0) output monitoring lines sh
 ### See defaults.sh for additional configuration options
 ### that can be set in this configuration file to override the defaults.
 ### Place any such overrides below this line.
+
+# Optional for ping and fping when both shapers are active. See README.md.
+# enable_directional_backoff=1
