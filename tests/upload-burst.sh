@@ -87,5 +87,26 @@ for i in {1..6}; do step 40000 1000 1000; done
 prime; step 42400; sum_dl_delays=3 bufferbloat_detected[DL]=1
 step 41600
 (( burst_left == 0 ))
+# 300 ms probe replies vs. 200 ms load samples. A response arrives
+# after one, then two new load messages. Neither earns a third clean tick.
+init
+for i in {1..5}; do
+	sample; tick || exit 1
+	(( shaper_rate_kbps[UL] == 41600 ))
+	sample; sample; tick || exit 1
+	(( shaper_rate_kbps[UL] == 41600 && burst_left == 6 ))
+done
+step 41600; step 42400 # Recover once each sample is probed again.
+# Congestion before the first bonus interrupts the streak but preserves
+# the unspent allowance. Wait for cooldown and three clean observations.
+init
+sum_dl_delays=3 bufferbloat_detected[DL]=1
+step 41600
+(( burst_left == 6 ))
+sum_dl_delays=0 bufferbloat_detected[DL]=0
+step 41600
+step 41600
+step 41600
+step 42400
+(( checks == 119 ))
 echo "$checks upload rate checks passed"
-(( checks == 112 ))

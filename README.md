@@ -176,6 +176,12 @@ and reach at least 90%, with download below 50% and outside high load. Both
 delay windows must be clear, both averages within the full-growth thresholds
 and both cooldowns expired. Repeated probes cannot earn extra steps.
 
+Each of the three load samples needs a valid probe response before the
+next load sample arrives. A missing response breaks the streak. For example,
+one pinger replying every 300 ms with a 200 ms load interval can leave the
+option inactive even on a clean, busy link. Check the effective probe rate
+before enabling this feature.
+
 Congestion detected on either side after the first bonus cancels the rest.
 Three continuous seconds below 50% upload rearm the allowance. Gaps in load
 data interrupt the low-load timer. The ordinary rate limits and decreases
