@@ -154,7 +154,11 @@ until a full detection window contains no delayed samples in either direction.
 Both shapers must be active. A single-direction delay, a busy shaper already
 at its floor, a maximum-severity delay, stale load data or probes with
 separate one-way measurements all retain the normal policy. A load sample
-expires after two configured rate-monitor intervals.
+expires two effective monitor intervals after collection, including time
+spent waiting in the input queue. On slower links the monitor may extend
+its interval to account for packet transmission time. If either direction
+is configured to apply the maximum cut on every delay event, both sides
+retain the normal policy.
 
 Run `bash tests/directional-backoff.sh` with Bash 5.1 or later for the
 offline controller tests. No network interfaces or privileges are needed.

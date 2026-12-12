@@ -33,7 +33,7 @@ declare -F select_directional_backoff >/dev/null
 reset_case() {
 	DL=0 UL=1 LOAD_HIGH=2
 	enable_directional_backoff=1 pinger_method=fping
-	t_start_us=1000000 t_last_load_us=950000
+	t_start_us=1000000 t_last_load_us=950000 load_sample_interval_us=200000
 	monitor_achieved_rates_interval_us=200000 bufferbloat_refractory_period_us=300000
 	decay_refractory_period_us=1000000
 	soften_direction=-1 backoff_used=0
@@ -127,6 +127,19 @@ expect 174000 34800 monitor-only
 reset_case
 avg_owd_delta_us=(30000 30000)
 expect 150000 30000 severe
+# A collapsed severity range forces the maximum cut even when the average
+# is lower than the detection threshold. Neither side may be softened.
+for limit in 60000 55000; do
+	reset_case
+	compensated_owd_delta_delay_thr_us=(60000 60000)
+	compensated_avg_owd_delta_max_adjust_down_thr_us=(60000 "$limit")
+	avg_owd_delta_us=(35000 35000)
+	expect 150000 30000 "collapsed-threshold-$limit"
+done
+reset_case
+compensated_avg_owd_delta_max_adjust_down_thr_us=(15000 30000)
+avg_owd_delta_us=(12000 12000)
+expect 150000 39600 severe-busy-side
 reset_case
 shaper_rate_kbps=(100000 40000)
 expect 100000 34800 busy-at-minimum
@@ -142,4 +155,46 @@ expect 200000 34800 one-in-cooldown
 reset_case
 bufferbloat_detected=(0 0) sum_dl_delays=0 sum_ul_delays=0 avg_owd_delta_us=(4000 4000)
 expect 208000 40000 clean-growth
+# Exercise both ends of the internal load message. Stop the real monitor
+# after one sample and feed its output into the daemon's SARS case.
+source <(sed -n '/^monitor_achieved_rates()$/,/^}$/p' cake-autorate.sh)
+source <(
+	echo 'receive_load() {'
+	echo 'local -a command=("$@")'
+	echo 'case ${command[0]} in'
+	sed -n '/^[[:space:]]*SARS)$/,/^[[:space:]]*;;$/p' cake-autorate.sh
+	echo 'esac'
+	echo '}'
+)
+log_msg() { :; }
+sleep_remaining_tick_time() { exit 0; }
+reset_case
+main_fd=1 max_wire_packet_rtt_us=60000
+before=${EPOCHREALTIME/.}
+message=$(monitor_achieved_rates /dev/null /dev/null "$monitor_achieved_rates_interval_us")
+after=${EPOCHREALTIME/.}
+read -r -a fields <<< "$message"
+[[ ${#fields[@]} == 5 && ${fields[0]} == SARS ]]
+(( fields[3] >= before && fields[3] <= after && fields[4] == 600000 ))
+high_load_thr_percent=75 LOAD_LOW=1 LOAD_IDLE=0 output_load_stats=0
+connection_active_thr_kbps=2000
+t_last_load_us=0 load_sample_interval_us=0
+receive_load "${fields[@]}" || exit 1
+[[ $t_last_load_us == "${fields[3]}" && $load_sample_interval_us == 600000 ]]
+[[ ${load_state[*]} == '0 0' ]]
+
+# A sample queued for 500 ms is stale at 200 ms but fresh at 600 ms.
+for interval in 200000 600000; do
+	reset_case
+	receive_load SARS 180000 8000 500000 "$interval"
+	[[ $t_last_load_us == 500000 && $load_sample_interval_us == "$interval" ]]
+	if (( interval == 200000 )); then
+		expect 174000 34800 queued-sample
+	else
+		expect 174000 38700 compensated-interval
+	fi
+done
+reset_case
+receive_load SARS 180000 8000 600000 200000
+expect 174000 38700 exact-age-limit
 echo "$checks rate checks passed"

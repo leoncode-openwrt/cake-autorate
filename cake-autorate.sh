@@ -522,7 +522,10 @@ monitor_achieved_rates()
 			compensated_monitor_achieved_rates_interval_us = monitor_achieved_rates_interval_us>(10*max_wire_packet_rtt_us) ? monitor_achieved_rates_interval_us : 10*max_wire_packet_rtt_us
 		))
 
-		printf "SARS %s %s\n" "${achieved_dl_rate_kbps}" "${achieved_ul_rate_kbps}" >&${main_fd}
+		# Timestamp at collection, before the FIFO can delay delivery. The
+		# compensated interval also determines when the next sample is due.
+		printf "SARS %s %s %s %s\n" "${achieved_dl_rate_kbps}" "${achieved_ul_rate_kbps}" \
+			"${t_start_us}" "${compensated_monitor_achieved_rates_interval_us}" >&${main_fd}
 
 		sleep_remaining_tick_time "${t_start_us}" "${compensated_monitor_achieved_rates_interval_us}"
 	done
@@ -792,7 +795,9 @@ select_directional_backoff()
 	[[ $pinger_method == ping || $pinger_method == fping ]] || return 0
 	(( dl_due && ul_due && adjust_shaper_rate[DL] && adjust_shaper_rate[UL] &&
 	   t_last_load_us > 0 && t_start_us >= t_last_load_us &&
-	   t_start_us - t_last_load_us <= 2 * monitor_achieved_rates_interval_us &&
+	   load_sample_interval_us > 0 && t_start_us - t_last_load_us <= 2 * load_sample_interval_us &&
+	   compensated_avg_owd_delta_max_adjust_down_thr_us[DL] > compensated_owd_delta_delay_thr_us[DL] &&
+	   compensated_avg_owd_delta_max_adjust_down_thr_us[UL] > compensated_owd_delta_delay_thr_us[UL] &&
 	   avg_owd_delta_us[DL] < compensated_avg_owd_delta_max_adjust_down_thr_us[DL] &&
 	   avg_owd_delta_us[UL] < compensated_avg_owd_delta_max_adjust_down_thr_us[UL] )) || return 0
 
@@ -1418,7 +1423,7 @@ do
 done
 
 load_percent[DL]=0 load_percent[UL]=0
-soften_direction=-1 backoff_used=0 t_last_load_us=0
+soften_direction=-1 backoff_used=0 t_last_load_us=0 load_sample_interval_us=0
  
 if ((debug))
 then
@@ -1491,9 +1496,9 @@ do
 
 		# Set download and upload achieved rates
 		SARS)
-			if ((${#command[@]} == 3))
+			if ((${#command[@]} == 5))
 			then
-				if (( enable_directional_backoff )); then t_last_load_us=${EPOCHREALTIME/.}; fi
+				t_last_load_us=${command[3]} load_sample_interval_us=${command[4]}
 				achieved_rate_kbps[DL]=${command[1]} achieved_rate_kbps[UL]=${command[2]} achieved_rate_updated[DL]=1 achieved_rate_updated[UL]=1
 				((
 					load_percent[DL]=100*achieved_rate_kbps[DL]/shaper_rate_kbps[DL],
