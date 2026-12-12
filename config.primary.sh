@@ -47,3 +47,6 @@ output_cpu_raw_stats=0    # enable (1) or disable (0) output monitoring lines sh
 
 # Optional for ping and fping when both shapers are active. See README.md.
 # enable_directional_backoff=1
+
+# Optional, independent upload ramp. See README.md.
+# enable_upload_burst=1

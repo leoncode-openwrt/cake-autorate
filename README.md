@@ -163,6 +163,25 @@ retain the normal policy.
 Run `bash tests/directional-backoff.sh` with Bash 5.1 or later for the
 offline controller tests. No network interfaces or privileges are needed.
 
+## Optional upload burst
+
+Set `enable_upload_burst=1` in the instance profile and restart the instance
+to try a faster upload ramp. The default is `0`. It operates independently of
+directional backoff. Both shapers must be enabled and the configured maximum
+high-load multiplier must be 1.04.
+
+After three consecutive fresh load samples confirmed by clean probes, up to
+six full 4% upload steps can increase to 6%. Upload must be classified high
+and reach at least 90%, with download below 50% and outside high load. Both
+delay windows must be clear, both averages within the full-growth thresholds
+and both cooldowns expired. Repeated probes cannot earn extra steps.
+
+Congestion detected on either side after the first bonus cancels the rest.
+Three continuous seconds below 50% upload rearm the allowance. Gaps in load
+data interrupt the low-load timer. The ordinary rate limits and decreases
+still apply. Faster growth can increase queueing when capacity drops.
+Run `bash tests/upload-burst.sh` for the offline checks.
+
 ## Installation
 
 Read the installation instructions in the separate
