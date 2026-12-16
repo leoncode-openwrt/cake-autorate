@@ -160,8 +160,7 @@ expect 208000 40000 clean-growth
 source <(sed -n '/^monitor_achieved_rates()$/,/^}$/p' cake-autorate.sh)
 source <(
 	echo 'receive_load() {'
-	echo 'local -a command=("$@")'
-	echo 'case ${command[0]} in'
+	echo 'case ${1} in'
 	sed -n '/^[[:space:]]*SARS)$/,/^[[:space:]]*;;$/p' cake-autorate.sh
 	echo 'esac'
 	echo '}'
